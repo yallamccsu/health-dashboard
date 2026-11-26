@@ -7,30 +7,64 @@ import streamlit as st
 st.set_page_config(page_title='Global Health Dashboard', layout='wide')
 st.title('Global Health Data Dashboard')
 
-# loads the CSV, cached so it doesn't reload every time
+# Link to the CSV on my GitHub so that the app can load it from the web
+DATA_URL = 'https://raw.githubusercontent.com/yallamccsu/health-dashboard/main/global_health_data.csv'
+
+# loads the CSV cached so that it doesn't reload every time
 @st.cache_data
 def load_data():
-  return pd.read_csv('global_health_data.csv')
+  """Load the global health data from the web and return a dataframe."""
+  return pd.read_csv(DATA_URL)
 
-# show error if the file isn't there
-try:
-  df = load_data()
-except FileNotFoundError:
-  st.error('Could not find global_health_data.csv')
-  st.stop()
+# Cleans the data and makes the new columns
+@st.cache_data
+def clean_data(df):
+  """ Fix the dates, drop duplicates and missing rows, and add the 
+  new cases, new deaths, and fatality (%) columns."""
+  df['Date'] = pd.to_datetime(df['Date'])
+  df = df.drop_duplicates()
+  df = df.dropna()
+  df = df.sort_values(['Country', 'Date'])
 
-# cleaning the data
-df['Date'] = pd.to_datetime(df['Date'])
-df = df.drop_duplicates()
-df = df.dropna()
-df = df.sort_values(['Country', 'Date'])
-
-# data is cumulative, so new per day = today minus yesterday
-df['New Cases'] = df.groupby('Country')['Confirmed'].diff().fillna(0)
-df['New Deaths'] = df.groupby('Country')['Deaths'].diff().fillna(0)
+# data is cumulative so new per day = today minus yesterday
+  df['New Cases'] = df.groupby('Country')['Confirmed'].diff().fillna(0)
+  df['New Deaths'] = df.groupby('Country')['Deaths'].diff().fillna(0)
 
 # fatality rate
-df["Fatality Rate (%)"] = df['Deaths'] / df['Confirmed'] * 100
+  df['Fatality Rate (%)'] = df['Deaths'] / df['Confirmed'] * 100
+  return df
+
+def plot_trends(filtered, metric):
+  """Make the line chart of the metric over time for each country."""
+  fig = px.line(
+  filtered,
+  x='Date',
+  y=metric,
+  color='Country',
+  title=f'{metric} over time',
+)
+  return fig
+
+def plot_comparison(df, countries):
+  """Make the bar chart of average new cases over the last 7 days."""
+  last_week = df[df['Date'] > df['Date'].max() - pd.Timedelta(days=7)]
+  last_week = last_week[last_week['Country'].isin(countries)]
+  avg = last_week.groupby('Country')['New Cases'].mean().reset_index()
+  fig = px.bar(
+    avg, 
+    x='Country',
+    y='New Cases',
+    color='Country',
+    title='Average daily new cases (last seven days)',
+)
+  return fig
+
+# load and clean the data, show an error if something goes wrong
+try:
+  df = clean_data(load_data())
+except Exception:
+  st.error('Could not load the data')
+  st.stop()
 
 #sidebar controls
 st.sidebar.header('Dashboard Controls')
@@ -74,15 +108,8 @@ if filtered.empty:
 
 # line chart
 st.subheader('Trend over time')
-line_fig = px.line(
-  filtered,
-  x="Date",
-  y=metric,
-  color='Country',
-  title=f"{metric} over time",
 
-)
-st.plotly_chart(line_fig)
+st.plotly_chart(plot_trends(filtered,metric))
 
 # 2 columns, table left and bar chart right
 col1, col2 = st.columns(2)
@@ -98,16 +125,4 @@ with col1:
 
 with col2:
   st.subheader('Comparative Analysis')
-  # average new cases for the last 7 days
-  last_week = df[df['Date'] > df['Date'].max() - pd.Timedelta(days=7)]
-  last_week = last_week[last_week['Country'].isin(countries)]
-  avg = last_week.groupby('Country')['New Cases'].mean().reset_index()
-  bar_fig = px.bar(
-    avg,
-    x='Country',
-    y='New Cases',
-    color='Country',
-    title='Average daily new cases (last seven days)',
-
-)
-st.plotly_chart(bar_fig)
+  st.plotly_chart(plot_comparison(df, countries))
